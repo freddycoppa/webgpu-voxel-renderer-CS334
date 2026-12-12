@@ -86,7 +86,7 @@ export class Renderer {
             for (let x = 0; x < width; x++) {
                 const y = 0;
                 const i = x + width * (y + height * z);
-                data[i] = 2;
+                data[i] = 6;
             }
 
         for (let y = 0; y < height; y++)

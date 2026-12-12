@@ -23,7 +23,7 @@ const POINT_LIGHT_ONE = PointLight(
     vec3f(1.0)
 );
 
-const AMBIENT = 0.15;
+const AMBIENT = 0.85;
 
 struct Material {
     albedo: vec3f,
@@ -34,11 +34,12 @@ struct Material {
 
 const MATERIALS = array(
     Material(vec3f(0.0), 0.0, 0.0, 0.0),
-    Material(vec3f(0.2, 0.4, 0.8), 0.0, 32.0, 0.7),
-    Material(vec3f(0.1, 0.1, 0.1), 0.1, 1.0, 0.1),
-    Material(vec3f(0.8, 0.4, 0.2), 1, 13, 0.3),
-    Material(vec3f(0.8, 0.1, 0.1), 0.5, 32, 0.7),
-    Material(vec3f(0.0, 0.3, 0.0), 0, 10, 0.2)
+    Material(vec3f(0.2, 0.4, 0.8), 0.1, 32.0, 0.7),
+    Material(vec3f(0.0, 0.1, 0.1), 0.2, 10.0, 0.1),
+    Material(vec3f(0.8, 0.4, 0.0), 1, 13, 0.5),
+    Material(vec3f(0.8, 0.1, 0.1), 1, 32, 0.7),
+    Material(vec3f(0.2, 0.0, 0.3), 0.5, 12, 0.2),
+    Material(vec3f(0.075, 0.075, 0.075), 0.5, 10, 0.1),
 );
 
 struct Ray {
@@ -92,6 +93,18 @@ fn max3(v: vec3f) -> f32 {
     return max(v.x, max(v.y, v.z));
 }
 
+fn minAxis(v: vec3f) -> u32 {
+    if (v.x < v.y && v.x < v.z) { return 0u; }
+    if (v.y < v.z) { return 1u; }
+    return 2u;
+}
+
+fn maxAxis(v: vec3f) -> u32 {
+    if (v.x > v.y && v.x > v.z) { return 0u; }
+    if (v.y > v.z) { return 1u; }
+    return 2u;
+}
+
 fn safeDivide(dividend: vec3f, divisor: vec3f, inf: f32) -> vec3f {
     let zeros = divisor == vec3f(0.0);
     let safe_divisor = select(divisor, vec3f(1.0), zeros);
@@ -104,11 +117,13 @@ fn intersectBox(
     b_max: vec3f
 ) -> Intersection {
     let parallel = ray.d == vec3f(0.0);
-    let outside = (ray.o < b_min) | (ray.o >= b_max);
 
-    if (any(parallel & outside)) {
-        return Intersection(1.0, -1.0, vec3f(0.0));
-    }
+    if (any(
+        parallel & (
+            (ray.o < b_min) |
+            (ray.o >= b_max)
+        )
+    )) { return Intersection(1.0, -1.0, vec3f(0.0)); }
 
     let safe_dir = select(ray.d, vec3f(1.0), parallel);
     let t1 = (b_min - ray.o) / safe_dir;
@@ -116,15 +131,10 @@ fn intersectBox(
     let t_near = select(min(t1, t2), vec3f(-1e30), parallel);
     let t_far  = select(max(t1, t2), vec3f( 1e30), parallel);
 
-    var axis = 0;
-    if (t_near.y > t_near[axis]) { axis = 1; }
-    if (t_near.z > t_near[axis]) { axis = 2; }
+    let axis = maxAxis(t_near);
 
     var normal = vec3f(0.0);
-
-    if (t_near[axis] >= 0.0) {
-        normal[axis] = -sign(ray.d[axis]);
-    }
+    normal[axis] = f32(t_near[axis] >= 0) * -sign(ray.d[axis]);
 
     let t_min = max(0.0, max3(t_near));
     let t_max = min3(t_far);
@@ -154,8 +164,8 @@ fn raycast(ray: Ray) -> Hit {
 
     let boundary = vec3f(voxel + max(step, vec3i(0)));
 
-    let tDelta = safeDivide(vec3f(1.0), abs(ray.d), t_max);
-    var tNext  = safeDivide(boundary - ray.o, ray.d, t_max);
+    let dt = safeDivide(vec3f(1.0), abs(ray.d), t_max);
+    var t_next  = safeDivide(boundary - ray.o, ray.d, t_max);
 
     var t = t_min;
     var normal = intersection.normal;
@@ -163,31 +173,30 @@ fn raycast(ray: Ray) -> Hit {
     loop {
         if (any(voxel < b_min) || any(voxel >= b_max)) { break; }
 
-        let matIdx = textureLoad(world, voxel, 0).r;
+        let materialIdx = textureLoad(world, voxel, 0).r;
 
-        if (matIdx != 0) {
+        if (materialIdx != 0) {
             return Hit(
                 true,
                 t,
                 ray.o + t * ray.d,
                 normal,
                 voxel,
-                MATERIALS[matIdx]
+                MATERIALS[materialIdx]
             );
         }
 
-        var axis = 0;
-        if (tNext.y < tNext[axis]) { axis = 1; }
-        if (tNext.z < tNext[axis]) { axis = 2; }
+        let axis = minAxis(t_next);
 
-        t = tNext[axis];
+        t = t_next[axis];
+
         if (t >= t_max) { break; }
 
         normal = vec3f(0.0);
         normal[axis] = -f32(step[axis]);
 
         voxel[axis] += step[axis];
-        tNext[axis] += tDelta[axis];
+        t_next[axis] += dt[axis];
     }
 
     return MISS;
@@ -197,11 +206,10 @@ fn getShadow(hit: Hit, light: PointLight) -> f32 {
     let origin = hit.position + 0.001 * hit.normal;
 
     let direction = light.position - origin;
-    let lightDistance = length(direction);
 
-    let result = raycast(Ray(origin, direction / lightDistance));
+    let result = raycast(Ray(origin, normalize(direction)));
 
-    if (result.hit && result.t < lightDistance) {
+    if (result.hit && result.t < length(direction)) {
         return 0.0;
     }
 
@@ -225,6 +233,7 @@ fn getMirror(hit: Hit, ray: Ray) -> Hit {
     let result = raycast(ray);
 
     if (!result.hit) {
+        //return vec4f(AMBIENT * vec3f(0.53, 0.81, 0.92), 1);
         return vec4f(0, 0, 0, 1);
     }
 
