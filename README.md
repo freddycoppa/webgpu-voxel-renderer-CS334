@@ -16,4 +16,4 @@ reflections and hard shadows, which are achieved via additional light bounces.
 You can fly around the test scene to observe the Phong lighting, hard shadows, and reflections. Direct lighting effects
 are computed using a point light source at a specified location within the grid.
 
-The demo can be found [https://freddycoppa.github.io/webgpu-voxel-renderer-CS334/](here).
+The demo can be found [here](https://freddycoppa.github.io/webgpu-voxel-renderer-CS334/).
